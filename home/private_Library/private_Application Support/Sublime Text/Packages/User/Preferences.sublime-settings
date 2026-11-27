@@ -24,6 +24,7 @@
     ],
     "caret_style": "blink",
     "highlight_line": true,
+    "show_line_column": "disabled",
     "create_window_at_startup": true,
     "close_windows_when_empty": false,
     "show_full_path": true,
@@ -59,4 +60,5 @@
     "relative_line_numbers": true,
     "index_files": true,
     "neovintageous_build_version": 13200,
+    "console_max_history_lines": 3000,
 }

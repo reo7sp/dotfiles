@@ -7,7 +7,7 @@ can-exec() {
 }
 
 if can-exec brew && [[ :$FPATH: != *:/opt/homebrew/share/zsh/site-functions:* ]]; then
-  eval "$(brew shellenv zsh)"
+  eval "$(cd -- "$HOME" && brew shellenv zsh)"
 fi
 
 typeset -U PATH path
@@ -1168,6 +1168,94 @@ ta() {
   subl "$(arc root 2>/dev/null || printf "%s\n" "$HOME/arcadia")/$1"
 }
 
+arc-mount() {
+  local mount_dir mount_status=0
+
+  for mount_dir in "$HOME"/arcadia{,-2,-3,-4}; do
+    arc mount "$mount_dir" || mount_status=$?
+  done
+
+  return "$mount_status"
+}
+
+ab-mounts() {
+  setopt localoptions pipefail
+  arc mount --list --json | jq -r --arg home "$HOME" '
+    INDEX(.[] | select(.status == "mounted"); .mount) as $mounts
+    | ["MOUNT", "BRANCH"], (
+        ["arcadia", "arcadia-2", "arcadia-3", "arcadia-4"][] as $name
+        | [$name, ($mounts[$home + "/" + $name].branch // "-")]
+      )
+    | @tsv
+  ' | column -t -s $'\t'
+}
+
+_arc_mount_cd() {
+  local target_dir="$1" arc_root current_dir
+
+  if arc_root=$(arc root 2>/dev/null); then
+    arc_root=${arc_root:A}
+    current_dir=${PWD:A}
+    target_dir+="${current_dir#"$arc_root"}"
+  fi
+
+  cd -- "$target_dir"
+}
+
+alias cda1='_arc_mount_cd "$HOME/arcadia"'
+alias cda2='_arc_mount_cd "$HOME/arcadia-2"'
+alias cda3='_arc_mount_cd "$HOME/arcadia-3"'
+alias cda4='_arc_mount_cd "$HOME/arcadia-4"'
+
+_arc_mount_checkout_trunk() {
+  (cd -- "$1" && arc checkout trunk)
+}
+
+alias acom1='_arc_mount_checkout_trunk "$HOME/arcadia"'
+alias acom2='_arc_mount_checkout_trunk "$HOME/arcadia-2"'
+alias acom3='_arc_mount_checkout_trunk "$HOME/arcadia-3"'
+alias acom4='_arc_mount_checkout_trunk "$HOME/arcadia-4"'
+
+_arc_mount_pull_trunk() {
+  (cd -- "$1" && afmm)
+}
+
+afmm-mounts() {
+  local mount_dir pull_status=0
+
+  for mount_dir in "$HOME"/arcadia{,-2,-3,-4}; do
+    printf '%s\n' "${mount_dir:t}"
+    _arc_mount_pull_trunk "$mount_dir" || pull_status=$?
+  done
+
+  return "$pull_status"
+}
+
+alias afmm1='_arc_mount_pull_trunk "$HOME/arcadia"'
+alias afmm2='_arc_mount_pull_trunk "$HOME/arcadia-2"'
+alias afmm3='_arc_mount_pull_trunk "$HOME/arcadia-3"'
+alias afmm4='_arc_mount_pull_trunk "$HOME/arcadia-4"'
+
+_arc_mount_delete_merged_branches() {
+  (cd -- "$1" && abdm)
+}
+
+abdm-mounts() {
+  local mount_dir delete_status=0
+
+  for mount_dir in "$HOME"/arcadia{,-2,-3,-4}; do
+    printf '%s\n' "${mount_dir:t}"
+    _arc_mount_delete_merged_branches "$mount_dir" || delete_status=$?
+  done
+
+  return "$delete_status"
+}
+
+alias abdm1='_arc_mount_delete_merged_branches "$HOME/arcadia"'
+alias abdm2='_arc_mount_delete_merged_branches "$HOME/arcadia-2"'
+alias abdm3='_arc_mount_delete_merged_branches "$HOME/arcadia-3"'
+alias abdm4='_arc_mount_delete_merged_branches "$HOME/arcadia-4"'
+
 # -----------------------------------------------------------------------------
 # ya
 alias ya='$HOME/arcadia/ya'
@@ -1232,43 +1320,99 @@ fi
 alias c='codex'
 
 codex-rm-old() {
-  local db="$HOME/.codex/state_5.sqlite"
+  local db="${CODEX_HOME:-$HOME/.codex}/state_5.sqlite"
   if [[ ! -f $db ]]; then
     echo "Codex state database not found: $db" >&2
     return 1
   fi
 
   local cutoff=$(( $(date +%s) - 7 * 86400 ))
-  local archived
-  archived=$(sqlite3 -bail "$db" <<SQL
+  local chats
+  chats=$(sqlite3 -readonly -bail -json "$db" <<SQL
 .timeout 5000
-BEGIN IMMEDIATE;
-CREATE TEMP TABLE chats_to_archive AS
 WITH chats AS (
   SELECT id, cwd, recency_at, max(updated_at, recency_at) AS last_message_at,
-         ltrim(replace(coalesce(nullif(trim(name), ''), title), char(13), char(10)), char(10)) AS title
+         replace(coalesce(
+           nullif(trim(name, char(9, 10, 13, 32)), ''),
+           nullif(trim(title, char(9, 10, 13, 32)), ''),
+           nullif(trim(first_user_message, char(9, 10, 13, 32)), ''),
+           nullif(trim(preview, char(9, 10, 13, 32)), ''),
+           '[Untitled chat: ' || id || ']'
+         ), char(13), char(10)) AS title
   FROM threads
   WHERE archived = 0
     AND source IN ('cli', 'vscode', 'exec')
     AND attached_thread_parent_id IS NULL
 )
-SELECT id, cwd, recency_at, last_message_at, title
+SELECT id, cwd, substr(title, 1, instr(title || char(10), char(10)) - 1) AS title,
+       datetime(last_message_at, 'unixepoch', 'localtime') AS last_message_at
 FROM chats
-WHERE last_message_at < $cutoff;
-UPDATE threads
-SET archived = 1, archived_at = unixepoch()
-WHERE id IN (SELECT id FROM chats_to_archive);
-COMMIT;
-SELECT cwd || ':' || char(10) ||
-       group_concat(substr(title, 1, instr(title || char(10), char(10)) - 1) ||
-                    ' (last message at ' || datetime(last_message_at, 'unixepoch', 'localtime') || ')',
-                    char(10) ORDER BY recency_at DESC, id) || char(10)
-FROM chats_to_archive
-GROUP BY cwd
-ORDER BY cwd;
+WHERE last_message_at < $cutoff
+ORDER BY cwd, recency_at DESC, id;
 SQL
   ) || return
+  [[ -n $chats ]] || return 0
+
+  local archived archive_status=0
+  archived=$(node --input-type=module 3<<<"$chats" <<'JS'
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const chats = JSON.parse(readFileSync(3, 'utf8'));
+const server = spawn('codex', ['app-server', '--listen', 'stdio://'], {
+  stdio: ['pipe', 'pipe', 'inherit'],
+});
+const responses = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
+const send = (message) => server.stdin.write(JSON.stringify(message) + '\n');
+let requestId = 0;
+
+async function request(method, params) {
+  const id = ++requestId;
+  const timeout = setTimeout(() => server.kill(), 30000);
+  try {
+    send({ id, method, params });
+    for (let response = await responses.next(); !response.done; response = await responses.next()) {
+      const message = JSON.parse(response.value);
+      if (message.id === id) return message;
+    }
+    throw new Error(`Codex app-server stopped during ${method}`);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+try {
+  const initialization = await request('initialize', {
+    clientInfo: { name: 'codex-rm-old', version: '1' },
+  });
+  if (initialization.error) throw new Error(initialization.error.message);
+  send({ method: 'initialized' });
+
+  let cwd;
+  for (const chat of chats) {
+    const response = await request('thread/archive', { threadId: chat.id });
+    if (response.error) {
+      console.error(`${chat.id}: ${response.error.message}`);
+      process.exitCode = 1;
+      continue;
+    }
+    if (chat.cwd !== cwd) {
+      if (cwd !== undefined) console.log();
+      cwd = chat.cwd;
+      console.log(`${cwd}:`);
+    }
+    console.log(`${chat.title} (last message at ${chat.last_message_at})`);
+  }
+} finally {
+  server.stdin.end();
+  server.kill();
+}
+JS
+  ) || archive_status=$?
   [[ -z $archived ]] || echo -E "$archived"
+
+  return "$archive_status"
 }
 
 # -----------------------------------------------------------------------------

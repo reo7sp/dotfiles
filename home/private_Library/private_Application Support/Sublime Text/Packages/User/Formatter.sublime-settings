@@ -1,5 +1,16 @@
 {
     "show_words_count": {
         "enable": false
+    },
+    "auto_format": {
+        "json": "prettier",
+        "yaml": "prettier"
+    },
+    "formatters": {
+        "prettier": {
+            "enable": true,
+            "syntaxes": ["json", "yaml"],
+            "executable_path": ["/opt/homebrew/bin/prettier"]
+        }
     }
 }
