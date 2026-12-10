@@ -600,7 +600,8 @@ alias edit-yazi='vim ~/.config/yazi/'
 
 # -----------------------------------------------------------------------------
 # kitty
-alias icat="kitty +kitten icat"
+alias icat="kitten icat"
+alias title="kitten @ set-tab-title"
 
 alias edit-kitty='vim ~/.config/kitty/kitty.conf'
 
@@ -1328,28 +1329,50 @@ codex-rm-old() {
 
   local cutoff=$(( $(date +%s) - 7 * 86400 ))
   local chats
-  chats=$(sqlite3 -readonly -bail -json "$db" <<SQL
-.timeout 5000
+  chats=$(
+    cd -- "${db:h}" || exit
+    {
+      if [[ -r thread_history_1.sqlite ]]; then
+        cat <<'SQL'
+ATTACH DATABASE 'file:thread_history_1.sqlite?mode=ro' AS history;
+CREATE TEMP VIEW empty_chats AS
+SELECT thread_id
+FROM history.thread_history_projection_state AS projection
+WHERE NOT EXISTS (
+  SELECT 1 FROM history.thread_items
+  WHERE thread_id = projection.thread_id
+    AND item_type IN ('userMessage', 'agentMessage')
+);
+SQL
+      else
+        printf '%s\n' 'CREATE TEMP VIEW empty_chats AS SELECT NULL AS thread_id WHERE 0;'
+      fi
+      cat <<SQL
 WITH chats AS (
   SELECT id, cwd, recency_at, max(updated_at, recency_at) AS last_message_at,
          replace(coalesce(
            nullif(trim(name, char(9, 10, 13, 32)), ''),
            nullif(trim(title, char(9, 10, 13, 32)), ''),
            nullif(trim(first_user_message, char(9, 10, 13, 32)), ''),
-           nullif(trim(preview, char(9, 10, 13, 32)), ''),
-           '[Untitled chat: ' || id || ']'
+           nullif(trim(preview, char(9, 10, 13, 32)), '')
          ), char(13), char(10)) AS title
   FROM threads
   WHERE archived = 0
     AND source IN ('cli', 'vscode', 'exec')
     AND attached_thread_parent_id IS NULL
 )
-SELECT id, cwd, substr(title, 1, instr(title || char(10), char(10)) - 1) AS title,
+SELECT id, cwd,
+       CASE
+         WHEN title IS NOT NULL THEN substr(title, 1, instr(title || char(10), char(10)) - 1)
+         WHEN EXISTS (SELECT 1 FROM empty_chats WHERE thread_id = chats.id) THEN 'Empty chat'
+         ELSE '[Untitled chat: ' || id || ']'
+       END AS title,
        datetime(last_message_at, 'unixepoch', 'localtime') AS last_message_at
 FROM chats
 WHERE last_message_at < $cutoff
 ORDER BY cwd, recency_at DESC, id;
 SQL
+    } | sqlite3 -readonly -bail -json -cmd '.timeout 5000' ./state_5.sqlite
   ) || return
   [[ -n $chats ]] || return 0
 
