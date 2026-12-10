@@ -1179,6 +1179,31 @@ arc-mount() {
   return "$mount_status"
 }
 
+arc-remount() {
+  local original_dir="$PWD" mount_dir mount_status=0
+  local -a unmount_options
+
+  case "$#:${1-}" in
+    0:) ;;
+    1:--force) unmount_options=(--force) ;;
+    *) print -u2 'Usage: arc-remount [--force]'; return 2 ;;
+  esac
+
+  builtin cd -- "$HOME" || return
+
+  for mount_dir in "$HOME"/arcadia{,-2,-3,-4}; do
+    {
+      arc unmount "${unmount_options[@]}" "$mount_dir" &&
+        arc mount "$mount_dir" &&
+        /bin/ls -1 -- "$mount_dir" >/dev/null &&
+        print -r -- "Readable: $mount_dir"
+    } || mount_status=$?
+  done
+
+  builtin cd -- "$original_dir" || return
+  return "$mount_status"
+}
+
 ab-mounts() {
   setopt localoptions pipefail
   arc mount --list --json | jq -r --arg home "$HOME" '
