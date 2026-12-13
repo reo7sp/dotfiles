@@ -993,6 +993,9 @@ return {
       vim.keymap.set({ "n", "v" }, "gh", "<Nop>")
       vim.keymap.set({ "n", "v" }, "gH", "<Nop>")
       require("gitsigns").setup({
+        diff_opts = {
+          internal = true,
+        },
         sign_priority = 100,
         trouble = false,
         signs_staged_enable = true,

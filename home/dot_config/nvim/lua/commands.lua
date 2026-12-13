@@ -41,6 +41,54 @@ end, {
   range = true,
 })
 
+local function arc_root()
+  if vim.fn.executable("arc") == 0 then
+    return nil
+  end
+
+  local output = vim.system({ "arc", "root" }, { cwd = vim.fn.getcwd(), text = true }):wait()
+  if output.code == 0 then
+    return vim.trim(output.stdout)
+  end
+end
+
+local function arc_relative_filename()
+  local root = arc_root()
+  if root == nil then
+    vim.notify("arc root failed", vim.log.levels.ERROR)
+    return nil
+  end
+
+  local filename = vim.fn.expand("%:p")
+  if vim.startswith(filename, root .. "/") then
+    return filename:sub(#root + 2)
+  end
+
+  vim.notify("file is not under arc root: " .. filename, vim.log.levels.ERROR)
+  return nil
+end
+
+vim.api.nvim_create_user_command("YankArcFilename", function()
+  local filename = arc_relative_filename()
+  if filename ~= nil then
+    vim.fn.setreg("+", filename)
+  end
+end, {})
+
+vim.api.nvim_create_user_command("YankArcDirectory", function()
+  local filename = arc_relative_filename()
+  if filename ~= nil then
+    vim.fn.setreg("+", vim.fn.fnamemodify(filename, ":h"))
+  end
+end, {})
+
+vim.api.nvim_create_user_command("YankArcReference", function()
+  local filename = arc_relative_filename()
+  if filename ~= nil then
+    vim.fn.setreg("+", filename .. ":" .. vim.fn.line("."))
+  end
+end, {})
+
 -- -----------------------------------------------------------------------------
 -- gui editor integration
 local function run_shell(args)
@@ -119,5 +167,31 @@ end, {
     return { "dir" }
   end,
 })
+
+-- -----------------------------------------------------------------------------
+-- edit paths
+local edit_abbreviations = {
+  ea1 = "e ~/arcadia/",
+  ea2 = "e ~/arcadia-2/",
+  ea3 = "e ~/arcadia-3/",
+  ea4 = "e ~/arcadia-4/",
+}
+
+vim.keymap.set("c", "<Space>", function()
+  if vim.fn.getcmdtype() == ":" then
+    local abbreviation = vim.fn.getcmdline()
+    if abbreviation == "ea" then
+      local directory = arc_root() or vim.fn.expand("~/arcadia")
+      return "<C-U>e " .. vim.fn.fnameescape(directory .. "/")
+    end
+
+    local command = edit_abbreviations[abbreviation] or vim.fn.maparg(abbreviation, "c", true)
+    if vim.startswith(command, "e ~/") and vim.endswith(command, "/") then
+      return "<C-U>" .. command
+    end
+  end
+
+  return "<Space>"
+end, { expr = true })
 
 require("commands.custom")

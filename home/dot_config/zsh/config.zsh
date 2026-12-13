@@ -87,25 +87,6 @@ source "$HOME/.antidote/antidote.zsh"
 
 antidote load
 
-# [OPTIMIZATION] Регистрируем vi-виджеты через widgets и functions без subshell.
-zmodload zsh/parameter
-zvm_define_widget() {
-  local widget=$1
-  local func=${2:-$1}
-  local original=${widgets[$widget]}
-
-  if [[ $original == user:* ]]; then
-    local rawfunc=${original#user:}
-    local wrapper="zvm_${widget}-wrapper"
-    local called=false
-    [[ ${functions[$func]} == *'$rawfunc'* ]] && called=true
-    eval "$wrapper() { zvm_widget_wrapper $rawfunc $func $called \"\$@\" }"
-    func=$wrapper
-  fi
-
-  zle -N "$widget" "$func"
-}
-
 if (( ! IS_SSH && ! IS_LIMA )); then
   antidote load "${ZDOTDIR:-$HOME}/.zsh_editing_plugins.txt"
 fi
