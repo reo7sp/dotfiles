@@ -922,7 +922,46 @@ alias ab='arc branch'
 alias abc='arc checkout -b'
 alias abd='arc branch -d'
 alias abdf='arc branch -D'
-alias abdm='arc fetch trunk && arc branch -d --merged arcadia/trunk'
+abdm() {
+  setopt localoptions pipefail
+  local branches merged owner prs branch head remote pr current_head
+  local delete_status=0
+  local -A reviews
+
+  arc fetch trunk || return
+  merged=$(arc branch --merged arcadia/trunk --json | jq -r '.[].name') || return
+  branches=$(arc branch -vv --json | jq -r '
+    .[] | select(.local and (.current | not) and .name != "trunk")
+    | [.name, .commit.id, ((.remote // "") | sub("^arcadia/"; ""))] | @tsv
+  ') || return
+
+  while IFS=$'\t' read -r branch head remote; do
+    [[ -n $branch && -n $head ]] || continue
+    if ! grep -Fxq -- "$branch" <<< "$merged"; then
+      [[ $remote == users/*/* ]] || continue
+      owner=${remote#users/}
+      owner=${owner%%/*}
+      if (( ! ${+reviews[$owner]} )); then
+        prs=$(arc pr list --author "$owner" --status all --limit 500 --json |
+          jq -sc 'group_by(.from_branch) | map(max_by(.id)) |
+            map(select(.status == "merged" and .to_branch == "trunk")) |
+            INDEX(.from_branch)') || return
+        reviews[$owner]=$prs
+      fi
+      pr=$(jq -r --arg remote "$remote" '.[$remote].from_id // empty' <<< "${reviews[$owner]}") || return
+      [[ -n $pr ]] || continue
+      if [[ $pr != "$head" ]]; then
+        printf 'Skipping %s (merged PR has a different commit)\n' "$branch" >&2
+        continue
+      fi
+    fi
+
+    current_head=$(arc rev-parse "$branch") || return
+    [[ $current_head == "$head" ]] || return 1
+    arc branch -d "$branch" || delete_status=$?
+  done <<< "$branches"
+  return "$delete_status"
+}
 alias abl='arc branch -v'
 
 alias ac='arc commit'
