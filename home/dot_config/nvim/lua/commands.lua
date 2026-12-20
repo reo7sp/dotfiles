@@ -90,85 +90,6 @@ vim.api.nvim_create_user_command("YankArcReference", function()
 end, {})
 
 -- -----------------------------------------------------------------------------
--- gui editor integration
-local function run_shell(args)
-  local escaped_args = {}
-  for _, arg in ipairs(args) do
-    if arg ~= "" then
-      table.insert(escaped_args, vim.fn.shellescape(arg))
-    end
-  end
-  vim.cmd("!" .. table.concat(escaped_args, " "))
-end
-
-local function project_dir_for_vscode_editor()
-  local dir = vim.fn.getcwd()
-  local homedir = (vim.uv or vim.loop).os_homedir()
-  if dir == homedir then
-    return ""
-  end
-  return dir
-end
-
-vim.api.nvim_create_user_command("Subl", function(opts)
-  if opts.fargs[1] == "dir" then
-    run_shell({ "subl", vim.fn.getcwd() })
-  else
-    run_shell({ "subl", vim.fn.expand("%:p") .. ":" .. vim.fn.line(".") })
-  end
-end, {
-  desc = "Open in Sublime Text",
-  nargs = "?",
-  complete = function()
-    return { "dir" }
-  end,
-})
-
-vim.api.nvim_create_user_command("Smerge", function(opts)
-  if opts.fargs[1] == "blame" then
-    run_shell({ "smerge", "blame", vim.fn.expand("%:p") })
-  elseif opts.fargs[1] == "log" then
-    run_shell({ "smerge", "log", vim.fn.expand("%:p") })
-  else
-    run_shell({ "smerge", vim.fn.getcwd() })
-  end
-end, {
-  desc = "Open in Sublime Merge",
-  nargs = "?",
-  complete = function()
-    return { "dir", "blame", "log" }
-  end,
-})
-
-vim.api.nvim_create_user_command("Code", function(opts)
-  if opts.fargs[1] == "dir" then
-    run_shell({ "code", vim.fn.getcwd() })
-  else
-    run_shell({ "code", project_dir_for_vscode_editor(), "-g", vim.fn.expand("%:p") .. ":" .. vim.fn.line(".") })
-  end
-end, {
-  desc = "Open in VS Code",
-  nargs = "?",
-  complete = function()
-    return { "dir" }
-  end,
-})
-
-vim.api.nvim_create_user_command("Cursor", function(opts)
-  if opts.fargs[1] == "dir" then
-    run_shell({ "cursor", vim.fn.getcwd() })
-  else
-    run_shell({ "cursor", project_dir_for_vscode_editor(), "-g", vim.fn.expand("%:p") .. ":" .. vim.fn.line(".") })
-  end
-end, {
-  desc = "Open in Cursor",
-  nargs = "?",
-  complete = function()
-    return { "dir" }
-  end,
-})
-
--- -----------------------------------------------------------------------------
 -- edit paths
 local edit_abbreviations = {
   ea1 = "e ~/arcadia/",
@@ -193,5 +114,89 @@ vim.keymap.set("c", "<Space>", function()
 
   return "<Space>"
 end, { expr = true })
+
+-- -----------------------------------------------------------------------------
+-- gui editor integration
+local function run_command(args)
+  local command = vim.tbl_filter(function(arg)
+    return arg ~= ""
+  end, args)
+  local ok, process = pcall(vim.system, command, { cwd = vim.fn.getcwd(), text = true })
+  if not ok then
+    vim.notify(tostring(process), vim.log.levels.ERROR)
+    return
+  end
+
+  local output = process:wait()
+  if output.code ~= 0 then
+    local message = vim.trim(output.stderr or "")
+    if message == "" then
+      message = string.format("%s exited with code %d", command[1], output.code)
+    end
+    vim.notify(message, vim.log.levels.ERROR)
+  end
+end
+
+vim.api.nvim_create_user_command("Reveal", function()
+  local filename = vim.api.nvim_buf_get_name(0)
+  if filename == "" or vim.bo.buftype ~= "" then
+    vim.notify("No file to reveal", vim.log.levels.WARN)
+    return
+  end
+  run_command({ "open", "-R", filename })
+end, { desc = "Reveal file in Finder" })
+
+vim.api.nvim_create_user_command("RevealDirectory", function()
+  run_command({ "open", vim.fn.expand("%:p:h") })
+end, { desc = "Open file directory in Finder" })
+
+vim.api.nvim_create_user_command("RevealCwd", function()
+  run_command({ "open", vim.fn.getcwd() })
+end, { desc = "Open working directory in Finder" })
+
+vim.api.nvim_create_user_command("Subl", function()
+  run_command({ "subl", vim.fn.expand("%:p") .. ":" .. vim.fn.line(".") })
+end, { desc = "Open in Sublime Text" })
+
+vim.api.nvim_create_user_command("SublDirectory", function()
+  run_command({ "subl", vim.fn.expand("%:p:h") })
+end, { desc = "Open file directory in Sublime Text" })
+
+vim.api.nvim_create_user_command("SublCwd", function()
+  run_command({ "subl", vim.fn.getcwd() })
+end, { desc = "Open working directory in Sublime Text" })
+
+vim.api.nvim_create_user_command("Smerge", function(opts)
+  if opts.fargs[1] == "blame" then
+    run_command({ "smerge", "blame", vim.fn.expand("%:p") })
+  elseif opts.fargs[1] == "log" then
+    run_command({ "smerge", "log", vim.fn.expand("%:p") })
+  else
+    run_command({ "smerge", vim.fn.getcwd() })
+  end
+end, {
+  desc = "Open in Sublime Merge",
+  nargs = "?",
+  complete = function()
+    return { "dir", "blame", "log" }
+  end,
+})
+
+vim.api.nvim_create_user_command("Code", function()
+  local dir = vim.fn.getcwd()
+  local homedir = (vim.uv or vim.loop).os_homedir()
+  if dir == homedir then
+    dir = ""
+  end
+  run_command({ "code", dir, "-g", vim.fn.expand("%:p") .. ":" .. vim.fn.line(".") })
+end, { desc = "Open in VS Code" })
+
+vim.api.nvim_create_user_command("CodeDirectory", function()
+  run_command({ "code", vim.fn.expand("%:p:h") })
+end, { desc = "Open file directory in VS Code" })
+
+vim.api.nvim_create_user_command("CodeCwd", function()
+  run_command({ "code", vim.fn.getcwd() })
+end, { desc = "Open working directory in VS Code" })
 
 require("commands.custom")
