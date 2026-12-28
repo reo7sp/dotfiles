@@ -1,0 +1,33 @@
+#!/bin/bash
+set -e -o pipefail
+
+{{ if eq .chezmoi.os "darwin" -}}
+python3 - <<'PY'
+import plistlib
+import subprocess
+
+domain = "com.apple.finder"
+preferences = plistlib.loads(subprocess.check_output(["defaults", "export", domain, "-"]))
+settings = preferences.setdefault("StandardViewSettings", {})
+original = plistlib.dumps(settings)
+
+for view in ("IconViewSettings", "GalleryViewSettings"):
+    settings.setdefault(view, {})["arrangeBy"] = "name"
+
+list_view = settings.setdefault("ListViewSettings", {})
+list_view["sortColumn"] = "name"
+list_view.setdefault("columns", {}).setdefault("name", {})["ascending"] = True
+
+extended = settings.setdefault("ExtendedListViewSettingsV2", {})
+extended["sortColumn"] = "name"
+for column in extended.get("columns", []):
+    if column["identifier"] == "name":
+        column["ascending"] = True
+
+updated = plistlib.dumps(settings)
+if updated != original:
+    subprocess.run(["defaults", "write", domain, "StandardViewSettings", updated.decode()], check=True)
+    if subprocess.run(["pgrep", "-x", "Finder"], stdout=subprocess.DEVNULL).returncode == 0:
+        subprocess.run(["killall", "Finder"], check=True)
+PY
+{{ end -}}
