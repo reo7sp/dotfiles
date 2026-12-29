@@ -17,3 +17,4 @@ compile_commands.json
 pyrightconfig.json
 .ruff_cache/
 nvim.log
+.playwright-cli/
